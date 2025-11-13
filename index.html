@@ -1,0 +1,548 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="theme-color" content="#6B21A8">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Guess Who">
+  <link rel="manifest" href="data:application/json;base64,eyJuYW1lIjoiR3Vlc3MgV2hvIFNhaWQgSXQiLCJzaG9ydF9uYW1lIjoiR3Vlc3MgV2hvIiwic3RhcnRfdXJsIjoiLyIsImRpc3BsYXkiOiJzdGFuZGFsb25lIiwiYmFja2dyb3VuZF9jb2xvciI6IiM2QjIxQTgiLCJ0aGVtZV9jb2xvciI6IiM2QjIxQTgiLCJpY29ucyI6W3sic3JjIjoiZGF0YTppbWFnZS9zdmcreG1sLCUzQ3N2ZyB4bWxucz0naHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmcnIHZpZXdCb3g9JzAgMCAxMDAgMTAwJyUzRSUzQ3JlY3Qgd2lkdGg9JzEwMCcgaGVpZ2h0PScxMDAnIGZpbGw9JyU2QjIxYTgnLyUzRSUzQ3RleHQgeD0nNTAnIHk9JzUwJyBmb250LXNpemU9JzUwJyB0ZXh0LWFuY2hvcj0nbWlkZGxlJyBkb21pbmFudC1iYXNlbGluZT0nbWlkZGxlJyUzRfCfkqwlM0MvdGV4dCUzRSUzQy9zdmclM0UiLCJzaXplcyI6IjUxMng1MTIiLCJ0eXBlIjoiaW1hZ2Uvc3ZnK3htbCJ9XX0=">
+  <title>Guess Who Said It</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body { 
+      overflow-x: hidden;
+      -webkit-tap-highlight-color: transparent;
+      touch-action: manipulation;
+    }
+    button {
+      -webkit-tap-highlight-color: transparent;
+    }
+  </style>
+</head>
+<body class="bg-gradient-to-br from-blue-900 via-purple-900 to-pink-900 min-h-screen">
+  <div id="app"></div>
+
+  <script type="module">
+    // Firebase configuration placeholder
+    const FIREBASE_CONFIG = {
+      apiKey: "YOUR_API_KEY",
+      authDomain: "YOUR_PROJECT.firebaseapp.com",
+      databaseURL: "https://YOUR_PROJECT.firebaseio.com",
+      projectId: "YOUR_PROJECT",
+      storageBucket: "YOUR_PROJECT.appspot.com",
+      messagingSenderId: "YOUR_SENDER_ID",
+      appId: "YOUR_APP_ID"
+    };
+
+    // Game state manager
+    class GameManager {
+      constructor() {
+        this.gameCode = '';
+        this.playerName = '';
+        this.playerId = '';
+        this.isHost = false;
+        this.listeners = [];
+      }
+
+      // Simulate Firebase real-time database
+      async createGame(playerName) {
+        this.gameCode = Math.random().toString(36).substring(2, 8).toUpperCase();
+        this.playerName = playerName;
+        this.playerId = Date.now().toString();
+        this.isHost = true;
+
+        const gameData = {
+          code: this.gameCode,
+          host: this.playerId,
+          players: {
+            [this.playerId]: {
+              name: playerName,
+              score: 0,
+              isHost: true
+            }
+          },
+          status: 'lobby',
+          currentRound: 0,
+          createdAt: Date.now()
+        };
+
+        // Store in localStorage for demo (replace with Firebase)
+        localStorage.setItem(`game_${this.gameCode}`, JSON.stringify(gameData));
+        return gameData;
+      }
+
+      async joinGame(gameCode, playerName) {
+        this.gameCode = gameCode;
+        this.playerName = playerName;
+        this.playerId = Date.now().toString();
+
+        const gameData = JSON.parse(localStorage.getItem(`game_${gameCode}`));
+        if (!gameData) throw new Error('Game not found');
+
+        gameData.players[this.playerId] = {
+          name: playerName,
+          score: 0,
+          isHost: false
+        };
+
+        localStorage.setItem(`game_${gameCode}`, JSON.stringify(gameData));
+        return gameData;
+      }
+
+      async getGame() {
+        return JSON.parse(localStorage.getItem(`game_${this.gameCode}`));
+      }
+
+      async updateGame(updates) {
+        const gameData = await this.getGame();
+        Object.assign(gameData, updates);
+        localStorage.setItem(`game_${this.gameCode}`, JSON.stringify(gameData));
+        this.notifyListeners(gameData);
+      }
+
+      subscribe(callback) {
+        this.listeners.push(callback);
+        return () => {
+          this.listeners = this.listeners.filter(l => l !== callback);
+        };
+      }
+
+      notifyListeners(data) {
+        this.listeners.forEach(callback => callback(data));
+      }
+    }
+
+    const gameManager = new GameManager();
+
+    // React-like state management
+    let currentScreen = 'setup';
+    let gameState = {};
+    let playerAnswer = '';
+    let hasAnswered = false;
+    let hasVoted = false;
+    let allAnswers = [];
+    let currentVote = null;
+    let loading = false;
+
+    const questions = [
+      "What's the weirdest thing you've Googled at 3am?",
+      "If you could only eat one food for the rest of your life, what would it be?",
+      "What's your most embarrassing childhood memory?",
+      "What would your superhero name be?",
+      "What's a secret talent nobody knows about?",
+      "If you were arrested, what would your friends assume you did?",
+      "What's the worst date you've ever been on?",
+      "What's something you pretend to like but actually hate?",
+      "If you had to fight one, would you rather fight a giant chicken or 50 tiny elephants?",
+      "What's your go-to karaoke song?"
+    ];
+
+    function render() {
+      const app = document.getElementById('app');
+      
+      if (currentScreen === 'setup') {
+        app.innerHTML = `
+          <div class="min-h-screen flex items-center justify-center p-4">
+            <div class="max-w-md w-full">
+              <div class="text-center mb-8">
+                <div class="text-6xl mb-4 animate-bounce">💬</div>
+                <h1 class="text-5xl font-black text-white mb-3">GUESS WHO SAID IT</h1>
+                <p class="text-pink-200 text-lg">Answer questions, spot the fakes!</p>
+              </div>
+
+              <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-6 border border-white/20 mb-4">
+                <input
+                  type="text"
+                  id="playerName"
+                  placeholder="Your Name"
+                  class="w-full px-4 py-3 bg-white/20 border-2 border-white/30 rounded-xl text-white placeholder-white/50 focus:outline-none focus:border-yellow-400 mb-4 text-lg"
+                />
+
+                <button
+                  onclick="createGame()"
+                  class="w-full bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold text-lg py-4 rounded-xl hover:from-green-600 hover:to-emerald-700 transition-all mb-3"
+                >
+                  Create New Game
+                </button>
+
+                <div class="flex items-center gap-3 mb-3">
+                  <div class="flex-1 h-px bg-white/20"></div>
+                  <span class="text-white/50 text-sm">OR</span>
+                  <div class="flex-1 h-px bg-white/20"></div>
+                </div>
+
+                <input
+                  type="text"
+                  id="gameCode"
+                  placeholder="Game Code"
+                  class="w-full px-4 py-3 bg-white/20 border-2 border-white/30 rounded-xl text-white placeholder-white/50 focus:outline-none focus:border-yellow-400 mb-3 text-lg uppercase"
+                />
+
+                <button
+                  onclick="joinGame()"
+                  class="w-full bg-gradient-to-r from-blue-500 to-purple-600 text-white font-bold text-lg py-4 rounded-xl hover:from-blue-600 hover:to-purple-700 transition-all"
+                >
+                  Join Game
+                </button>
+              </div>
+
+              <div class="bg-white/5 backdrop-blur rounded-xl p-4 text-white/70 text-sm">
+                <p class="font-bold mb-2">How to play:</p>
+                <p>• Answer weird questions honestly</p>
+                <p>• AI adds fake answers to the mix</p>
+                <p>• Guess which answers are real</p>
+                <p>• Score points for correct guesses!</p>
+              </div>
+
+              <div class="text-center mt-6">
+                <button onclick="installPWA()" id="installBtn" class="text-white/60 text-sm underline hidden">
+                  📱 Install as App
+                </button>
+              </div>
+            </div>
+          </div>
+        `;
+      } else if (currentScreen === 'lobby') {
+        const players = Object.values(gameState.players || {});
+        app.innerHTML = `
+          <div class="min-h-screen flex items-center justify-center p-4">
+            <div class="max-w-2xl w-full">
+              <div class="text-center mb-6">
+                <h1 class="text-4xl font-black text-white mb-2">GAME LOBBY</h1>
+                <div class="inline-block bg-yellow-400 text-black font-black text-3xl px-6 py-3 rounded-xl">
+                  CODE: ${gameManager.gameCode}
+                </div>
+              </div>
+
+              <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-6 border border-white/20 mb-6">
+                <div class="flex items-center gap-2 mb-4">
+                  <span class="text-2xl">👥</span>
+                  <h2 class="text-xl font-bold text-white">Players (${players.length})</h2>
+                </div>
+                <div class="space-y-2">
+                  ${players.map(p => `
+                    <div class="bg-white/10 rounded-lg px-4 py-3 flex items-center justify-between">
+                      <span class="text-white font-medium">${p.name}</span>
+                      ${p.isHost ? '<span class="text-yellow-400 text-sm font-bold">HOST</span>' : ''}
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              ${gameManager.isHost ? `
+                <button
+                  onclick="startRound()"
+                  class="w-full bg-gradient-to-r from-green-500 to-emerald-600 text-white font-black text-xl py-6 rounded-xl hover:from-green-600 hover:to-emerald-700 transition-all"
+                >
+                  ▶️ START GAME
+                </button>
+              ` : `
+                <div class="text-center text-white/70 text-lg">
+                  Waiting for host to start...
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+      } else if (currentScreen === 'question') {
+        const currentQuestion = questions[gameState.currentRound || 0];
+        app.innerHTML = `
+          <div class="min-h-screen flex items-center justify-center p-4">
+            <div class="max-w-2xl w-full">
+              <div class="text-center mb-6">
+                <div class="text-yellow-400 font-bold text-lg mb-2">ROUND ${(gameState.currentRound || 0) + 1} / 5</div>
+                <h2 class="text-3xl font-black text-white mb-4">${currentQuestion}</h2>
+              </div>
+
+              ${!hasAnswered ? `
+                <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-8 border border-white/20">
+                  <textarea
+                    id="answerInput"
+                    placeholder="Type your answer... be honest (or funny)!"
+                    class="w-full h-32 px-4 py-3 bg-white/20 border-2 border-white/30 rounded-xl text-white placeholder-white/50 focus:outline-none focus:border-yellow-400 resize-none text-lg mb-4"
+                  ></textarea>
+                  <button
+                    onclick="submitAnswer()"
+                    class="w-full bg-gradient-to-r from-yellow-500 to-orange-600 text-white font-bold text-xl py-4 rounded-xl hover:from-yellow-600 hover:to-orange-700 transition-all"
+                  >
+                    Submit Answer
+                  </button>
+                </div>
+              ` : `
+                <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-12 border border-white/20 text-center">
+                  <div class="w-16 h-16 border-4 border-white/30 border-t-white rounded-full animate-spin mx-auto mb-4"></div>
+                  <p class="text-white text-xl font-bold">Waiting for other players...</p>
+                  <p class="text-white/60 mt-2">AI is cooking up some fake answers</p>
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+      } else if (currentScreen === 'voting') {
+        app.innerHTML = `
+          <div class="min-h-screen flex items-center justify-center p-4">
+            <div class="max-w-3xl w-full">
+              <div class="text-center mb-6">
+                <h2 class="text-3xl font-black text-white mb-2">WHO SAID WHAT?</h2>
+                <p class="text-pink-200 text-lg">Some are from your friends, some are AI fakes!</p>
+              </div>
+
+              ${!hasVoted ? `
+                <div class="space-y-3">
+                  ${allAnswers.map((answer, i) => `
+                    <button
+                      onclick="submitVote(${i})"
+                      class="w-full bg-white/10 hover:bg-white/20 border-2 border-white/20 hover:border-yellow-400 rounded-xl p-6 text-left transition-all"
+                    >
+                      <p class="text-white text-lg">"${answer.answer}"</p>
+                    </button>
+                  `).join('')}
+                </div>
+              ` : `
+                <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-12 border border-white/20 text-center">
+                  <div class="w-16 h-16 border-4 border-white/30 border-t-white rounded-full animate-spin mx-auto mb-4"></div>
+                  <p class="text-white text-xl font-bold">Tallying votes...</p>
+                </div>
+              `}
+            </div>
+          </div>
+        `;
+      } else if (currentScreen === 'results') {
+        const players = Object.values(gameState.players || {});
+        const sortedPlayers = players.sort((a, b) => b.score - a.score);
+        
+        app.innerHTML = `
+          <div class="min-h-screen flex items-center justify-center p-4">
+            <div class="max-w-3xl w-full">
+              <div class="text-center mb-6">
+                <h2 class="text-4xl font-black text-white mb-4">ROUND ${(gameState.currentRound || 0) + 1} RESULTS</h2>
+              </div>
+
+              <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-6 border border-white/20 mb-6">
+                <h3 class="text-xl font-bold text-white mb-4">The Truth:</h3>
+                <div class="space-y-3">
+                  ${allAnswers.map((answer, i) => `
+                    <div class="${answer.isReal ? 'bg-green-500/20 border-2 border-green-400' : 'bg-red-500/20 border-2 border-red-400'} rounded-xl p-4">
+                      <div class="flex items-start justify-between mb-2">
+                        <span class="${answer.isReal ? 'text-green-300' : 'text-red-300'} font-bold">
+                          ${answer.isReal ? `✓ ${answer.player}` : '✗ AI FAKE'}
+                        </span>
+                        ${currentVote === i ? '<span class="text-yellow-400 font-bold">← YOUR VOTE</span>' : ''}
+                      </div>
+                      <p class="text-white">"${answer.answer}"</p>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-6 border border-white/20 mb-6">
+                <h3 class="text-xl font-bold text-white mb-4">Current Scores:</h3>
+                <div class="space-y-2">
+                  ${sortedPlayers.map((player, i) => `
+                    <div class="flex items-center justify-between bg-white/10 rounded-lg px-4 py-3">
+                      <div class="flex items-center gap-3">
+                        <span class="text-2xl">${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '👤'}</span>
+                        <span class="text-white font-medium">${player.name}</span>
+                      </div>
+                      <span class="text-yellow-400 font-black text-xl">${player.score} pts</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <button
+                onclick="nextRound()"
+                class="w-full bg-gradient-to-r from-yellow-500 to-orange-600 text-white font-black text-xl py-6 rounded-xl hover:from-yellow-600 hover:to-orange-700 transition-all"
+              >
+                ${(gameState.currentRound || 0) < 4 ? 'NEXT ROUND' : 'SEE FINAL SCORES'}
+              </button>
+            </div>
+          </div>
+        `;
+      } else if (currentScreen === 'finalScore') {
+        const players = Object.values(gameState.players || {});
+        const sortedPlayers = players.sort((a, b) => b.score - a.score);
+        const winner = sortedPlayers[0];
+
+        app.innerHTML = `
+          <div class="min-h-screen flex items-center justify-center p-4">
+            <div class="max-w-2xl w-full">
+              <div class="text-center mb-8">
+                <div class="text-8xl mb-4 animate-bounce">🏆</div>
+                <h1 class="text-5xl font-black text-white mb-4">GAME OVER!</h1>
+                <div class="bg-gradient-to-r from-yellow-400 to-orange-500 text-black font-black text-3xl px-8 py-4 rounded-2xl inline-block">
+                  🏆 ${winner.name} WINS! 🏆
+                </div>
+              </div>
+
+              <div class="bg-white/10 backdrop-blur-lg rounded-2xl p-6 border border-white/20 mb-6">
+                <h3 class="text-2xl font-bold text-white mb-4 text-center">Final Scores:</h3>
+                <div class="space-y-3">
+                  ${sortedPlayers.map((player, i) => `
+                    <div class="bg-white/10 rounded-xl px-6 py-4 flex items-center justify-between">
+                      <div class="flex items-center gap-4">
+                        <span class="text-4xl">${i === 0 ? '🥇' : i === 1 ? '🥈' : i === 2 ? '🥉' : '👤'}</span>
+                        <span class="text-white font-bold text-xl">${player.name}</span>
+                      </div>
+                      <span class="text-yellow-400 font-black text-2xl">${player.score} pts</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+
+              <button
+                onclick="restartGame()"
+                class="w-full bg-gradient-to-r from-green-500 to-emerald-600 text-white font-black text-xl py-6 rounded-xl hover:from-green-600 hover:to-emerald-700 transition-all"
+              >
+                🔄 PLAY AGAIN
+              </button>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    // Event handlers
+    window.createGame = async function() {
+      const name = document.getElementById('playerName').value.trim();
+      if (!name) return alert('Please enter your name');
+      
+      gameState = await gameManager.createGame(name);
+      currentScreen = 'lobby';
+      render();
+    };
+
+    window.joinGame = async function() {
+      const name = document.getElementById('playerName').value.trim();
+      const code = document.getElementById('gameCode').value.trim().toUpperCase();
+      if (!name || !code) return alert('Please enter your name and game code');
+      
+      try {
+        gameState = await gameManager.joinGame(code, name);
+        currentScreen = 'lobby';
+        render();
+      } catch (e) {
+        alert('Game not found! Check the code.');
+      }
+    };
+
+    window.startRound = async function() {
+      hasAnswered = false;
+      hasVoted = false;
+      allAnswers = [];
+      currentVote = null;
+      await gameManager.updateGame({ status: 'question' });
+      currentScreen = 'question';
+      render();
+    };
+
+    window.submitAnswer = async function() {
+      const answer = document.getElementById('answerInput').value.trim();
+      if (!answer) return;
+      
+      playerAnswer = answer;
+      hasAnswered = true;
+      render();
+      
+      // Simulate waiting and generate fakes
+      setTimeout(async () => {
+        await generateFakeAnswers();
+      }, 2000);
+    };
+
+    async function generateFakeAnswers() {
+      const currentQuestion = questions[gameState.currentRound || 0];
+      const realAnswer = { player: gameManager.playerName, answer: playerAnswer, isReal: true };
+      
+      try {
+        const response = await fetch('https://api.anthropic.com/v1/messages', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: 'claude-sonnet-4-20250514',
+            max_tokens: 150,
+            messages: [{
+              role: 'user',
+              content: `Generate 2 fake realistic answers for: "${currentQuestion}". Real answer: "${playerAnswer}". Return only 2 answers separated by " | "`
+            }]
+          })
+        });
+
+        const data = await response.json();
+        const fakeText = data.content.filter(item => item.type === 'text').map(item => item.text).join('');
+        const fakes = fakeText.split('|').map(f => f.trim()).filter(f => f);
+        
+        allAnswers = [
+          realAnswer,
+          { player: 'AI', answer: fakes[0] || 'Something weird', isReal: false },
+          { player: 'AI', answer: fakes[1] || 'Something else', isReal: false }
+        ].sort(() => Math.random() - 0.5);
+
+        currentScreen = 'voting';
+        render();
+      } catch (e) {
+        console.error(e);
+        allAnswers = [realAnswer].sort(() => Math.random() - 0.5);
+        currentScreen = 'voting';
+        render();
+      }
+    }
+
+    window.submitVote = function(index) {
+      currentVote = index;
+      hasVoted = true;
+      
+      // Award points
+      if (allAnswers[index].isReal) {
+        gameState.players[gameManager.playerId].score += 10;
+        gameManager.updateGame(gameState);
+      }
+      
+      render();
+      setTimeout(() => {
+        currentScreen = 'results';
+        render();
+      }, 1500);
+    };
+
+    window.nextRound = async function() {
+      if ((gameState.currentRound || 0) < 4) {
+        gameState.currentRound = (gameState.currentRound || 0) + 1;
+        await gameManager.updateGame(gameState);
+        startRound();
+      } else {
+        currentScreen = 'finalScore';
+        render();
+      }
+    };
+
+    window.restartGame = function() {
+      localStorage.removeItem(`game_${gameManager.gameCode}`);
+      currentScreen = 'setup';
+      gameState = {};
+      render();
+    };
+
+    // PWA Install
+    let deferredPrompt;
+    window.addEventListener('beforeinstallprompt', (e) => {
+      e.preventDefault();
+      deferredPrompt = e;
+      document.getElementById('installBtn')?.classList.remove('hidden');
+    });
+
+    window.installPWA = async function() {
+      if (!deferredPrompt) return;
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      deferredPrompt = null;
+      document.getElementById('installBtn')?.classList.add('hidden');
+    };
+
+    // Initialize
+    render();
+  </script>
+</body>
+</html>
